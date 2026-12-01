@@ -1,0 +1,49 @@
+# Configuration de l'API. Chaque valeur ${VAR:defaut} peut être surchargée
+# par une variable d'environnement (principe "12-Factor App").
+spring:
+  application:
+    name: shopflow-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/shopflow}
+    username: ${DB_USER:shopflow}
+    password: ${DB_PASSWORD:shopflow}
+  jpa:
+    open-in-view: false          # pas de requêtes SQL déclenchées depuis la couche web
+    hibernate:
+      ddl-auto: validate         # le schéma est géré par Flyway, Hibernate se contente de vérifier
+    properties:
+      hibernate.default_batch_fetch_size: 50   # limite le problème N+1
+  flyway:
+    enabled: true
+  threads:
+    virtual:
+      enabled: true              # Java 21 : un virtual thread par requête HTTP
+
+server:
+  port: 8080
+  shutdown: graceful             # termine les requêtes en cours avant l'arrêt (rolling update K8s)
+
+app:
+  jwt:
+    # Secret HMAC encodé en Base64 (>= 32 octets). À SURCHARGER en dehors du dev !
+    secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1wbGVhc2UtMzItYnl0ZXMhIQ==}
+    ttl-minutes: ${JWT_TTL_MINUTES:60}
+  admin:
+    email: ${ADMIN_EMAIL:admin@shopflow.local}
+    password: ${ADMIN_PASSWORD:Admin123!}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true            # expose /actuator/health/liveness et /readiness
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

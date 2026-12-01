@@ -1,0 +1,184 @@
+# Pipeline CI/CD 100 % gratuit (GitHub Actions est gratuit et illimité pour les dépôts publics).
+#  - À chaque Pull Request : tests backend + frontend + validation de l'infra
+#  - Sur main : construction des images, publication sur GHCR, déploiement de test sur kind
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:          # bouton "Run workflow" dans l'onglet Actions
+
+# Annule l'exécution précédente si un nouveau commit arrive sur la même branche
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  backend:
+    name: Backend — build & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # verify = compile + tests unitaires + tests d'intégration (Testcontainers utilise le Docker du runner)
+      - run: ./mvnw -B verify
+      - name: Publier les rapports de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: backend/target/surefire-reports
+
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend — build & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx ng test --watch=false
+      - run: npx ng build --configuration production
+
+  # ---------------------------------------------------------------------------
+  infra:
+    name: Infra — validation Terraform / Helm / Ansible
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform fmt & validate
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+      - uses: azure/setup-helm@v4
+      - name: Helm lint
+        run: |
+          helm lint infra/helm/shopflow \
+            --set secrets.dbPassword=x,secrets.jwtSecret=y,secrets.adminPassword=z
+      - name: Ansible syntax-check
+        working-directory: infra/ansible
+        run: |
+          pipx install ansible-core
+          ansible-galaxy collection install -r requirements.yml
+          ansible-playbook playbooks/setup-tools.yml --syntax-check
+          ansible-playbook playbooks/deploy.yml --syntax-check
+
+  # ---------------------------------------------------------------------------
+  images:
+    name: Images Docker → GHCR
+    needs: [backend, frontend, infra]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write          # autorise le push vers ghcr.io avec GITHUB_TOKEN
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    strategy:
+      matrix:
+        component:
+          - { name: shopflow-api, context: backend }
+          - { name: shopflow-web, context: frontend }
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}   # fourni automatiquement, rien à configurer
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.component.context }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.component.name }}:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.component.name }}:latest
+          cache-from: type=gha,scope=${{ matrix.component.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component.name }}
+      - name: Scan de vulnérabilités (Trivy)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: ${{ env.IMAGE_PREFIX }}/${{ matrix.component.name }}:${{ steps.tag.outputs.tag }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # ---------------------------------------------------------------------------
+  deploy-e2e:
+    name: Déploiement de test sur Kubernetes (kind)
+    needs: images
+    runs-on: ubuntu-latest
+    environment: staging        # visible dans l'onglet "Environments" du dépôt
+    permissions:
+      contents: read
+      packages: read           # pour tirer les images (même si le package GHCR est privé)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Créer un cluster kind éphémère
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: shopflow-ci
+      - name: Namespace avec Pod Security "restricted"
+        run: |
+          kubectl create namespace shopflow
+          kubectl label namespace shopflow pod-security.kubernetes.io/enforce=restricted
+          kubectl -n shopflow create secret docker-registry ghcr \
+            --docker-server=ghcr.io --docker-username=${{ github.actor }} \
+            --docker-password=${{ secrets.GITHUB_TOKEN }}
+      - name: Helm install depuis les images publiées sur GHCR
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          helm upgrade --install shopflow infra/helm/shopflow -n shopflow \
+            -f infra/helm/shopflow/values-local.yaml \
+            --set api.image.repository=ghcr.io/$OWNER/shopflow-api \
+            --set web.image.repository=ghcr.io/$OWNER/shopflow-web \
+            --set api.image.tag=${{ needs.images.outputs.tag }} \
+            --set web.image.tag=${{ needs.images.outputs.tag }} \
+            --set ingress.enabled=false \
+            --set "imagePullSecrets[0].name=ghcr" \
+            --set secrets.dbPassword=ci-db-pass \
+            --set secrets.jwtSecret=$(openssl rand -base64 48) \
+            --set secrets.adminPassword=CiAdmin123! \
+            --atomic --wait --timeout 10m
+      - name: Smoke test
+        run: |
+          kubectl -n shopflow port-forward svc/shopflow-web 8080:80 &
+          sleep 5
+          curl --fail --retry 10 --retry-delay 3 --retry-all-errors "http://localhost:8080/api/products?size=1"
+          curl --fail -s http://localhost:8080/ | grep -q "<app-root"
+      - name: Diagnostic en cas d'échec
+        if: failure()
+        run: |
+          kubectl -n shopflow get all
+          kubectl -n shopflow describe pods
+          kubectl -n shopflow logs deploy/shopflow-api --tail=100

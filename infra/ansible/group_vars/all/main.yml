@@ -1,0 +1,11 @@
+# Variables communes à tous les hôtes.
+project_root: "{{ playbook_dir | dirname | dirname | dirname }}"   # racine du repo shopflow/
+cluster_name: shopflow
+app_namespace: shopflow
+image_tag: local
+
+# Valeurs sensibles : définies dans vault.yml (chiffré avec ansible-vault).
+# Les valeurs ci-dessous ne servent que si vault.yml est absent (environnement de démo).
+shopflow_db_password: "{{ vault_db_password | default('local-db-password') }}"
+shopflow_jwt_secret: "{{ vault_jwt_secret | default('ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1wbGVhc2UtMzItYnl0ZXMhIQ==') }}"
+shopflow_admin_password: "{{ vault_admin_password | default('Admin123!') }}"

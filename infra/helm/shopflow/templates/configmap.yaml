@@ -1,0 +1,12 @@
+# Configuration NON sensible, injectée en variables d'environnement dans l'API.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shopflow-config
+  labels: {{- include "shopflow.labels" . | nindent 4 }}
+data:
+  DB_URL: {{ include "shopflow.dbUrl" . | quote }}
+  DB_USER: {{ .Values.postgres.user | quote }}
+  ADMIN_EMAIL: {{ .Values.api.adminEmail | quote }}
+  JWT_TTL_MINUTES: {{ .Values.api.jwtTtlMinutes | quote }}
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"

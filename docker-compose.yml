@@ -1,0 +1,60 @@
+# Environnement local complet : PostgreSQL + API Spring Boot + Front Angular/Nginx
+# Lancement : docker compose up --build   →  http://localhost:4200
+name: shopflow
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shopflow
+      POSTGRES_USER: shopflow
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Copiez .env.example en .env}
+    ports:
+      - "5432:5432"            # exposé pour pouvoir lancer le backend depuis l'IDE
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopflow -d shopflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    image: shopflow-api:local
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/shopflow
+      DB_USER: shopflow
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy   # attend que PostgreSQL soit réellement prêt
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  frontend:
+    build: ./frontend
+    image: shopflow-web:local
+    environment:
+      API_UPSTREAM: http://backend:8080
+    ports:
+      - "4200:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -1,0 +1,27 @@
+<mat-toolbar>
+  <a routerLink="/" class="brand"><mat-icon>storefront</mat-icon> ShopFlow</a>
+  <span class="spacer"></span>
+
+  @if (auth.isAdmin()) {
+    <button mat-button [matMenuTriggerFor]="adminMenu"><mat-icon>admin_panel_settings</mat-icon> Admin</button>
+    <mat-menu #adminMenu="matMenu">
+      <a mat-menu-item routerLink="/admin/products">Produits</a>
+      <a mat-menu-item routerLink="/admin/orders">Commandes</a>
+    </mat-menu>
+  }
+
+  <a mat-icon-button routerLink="/cart" aria-label="Panier">
+    <mat-icon [matBadge]="cart.count()" [matBadgeHidden]="cart.count() === 0">shopping_cart</mat-icon>
+  </a>
+
+  @if (auth.user(); as user) {
+    <a mat-button routerLink="/orders">Mes commandes</a>
+    <button mat-button (click)="auth.logout()"><mat-icon>logout</mat-icon> {{ user.fullName }}</button>
+  } @else {
+    <a mat-flat-button routerLink="/login">Connexion</a>
+  }
+</mat-toolbar>
+
+<main>
+  <router-outlet />
+</main>

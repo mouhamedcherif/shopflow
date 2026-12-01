@@ -1,0 +1,19 @@
+# Secrets
+.env
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+!*.tfvars.example
+# Build
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
+# Fichier de secrets Ansible : jamais commité
+infra/ansible/group_vars/all/vault.yml

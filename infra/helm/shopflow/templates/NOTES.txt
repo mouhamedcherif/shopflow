@@ -1,0 +1,8 @@
+ShopFlow est déployé dans le namespace {{ .Release.Namespace }}.
+
+Suivre le démarrage :
+  kubectl get pods -n {{ .Release.Namespace }} -w
+
+Application : http://localhost:8081   (via l'Ingress Traefik du cluster kind)
+Swagger     : kubectl port-forward -n {{ .Release.Namespace }} svc/shopflow-api 9090:80
+              puis http://localhost:9090/swagger-ui.html

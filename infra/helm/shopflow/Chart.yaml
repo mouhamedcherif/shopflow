@@ -1,0 +1,6 @@
+apiVersion: v2
+name: shopflow
+description: Plateforme e-commerce ShopFlow (API Spring Boot + Front Angular + PostgreSQL)
+type: application
+version: 1.0.0        # version du chart (packaging)
+appVersion: "1.0.0"   # version de l'application déployée

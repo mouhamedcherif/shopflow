@@ -1,0 +1,7 @@
+# Construit et déploie ShopFlow sur le cluster kind.
+# Usage : ansible-playbook playbooks/deploy.yml   (ajoutez --ask-vault-pass si vault.yml existe)
+- name: Déployer ShopFlow
+  hosts: workstation
+  gather_facts: false
+  roles:
+    - deploy

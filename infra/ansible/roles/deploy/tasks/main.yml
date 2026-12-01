@@ -1,0 +1,71 @@
+# Rôle "deploy" : construit les images, les charge dans kind et déploie le chart Helm.
+
+- name: Vérifier que le cluster kind existe
+  ansible.builtin.command: kind get clusters
+  register: kind_clusters
+  changed_when: false
+  failed_when: cluster_name not in kind_clusters.stdout_lines
+
+- name: Construire les images Docker
+  ansible.builtin.command:
+    cmd: "docker build -t {{ item.name }}:{{ image_tag }} {{ project_root }}/{{ item.context }}"
+  loop: "{{ images }}"
+  loop_control:
+    label: "{{ item.name }}:{{ image_tag }}"
+  changed_when: true
+
+- name: Charger les images dans les nœuds kind (pas besoin de registry)
+  ansible.builtin.command:
+    cmd: "kind load docker-image {{ item.name }}:{{ image_tag }} --name {{ cluster_name }}"
+  loop: "{{ images }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+
+- name: Déployer / mettre à jour le chart Helm ShopFlow
+  kubernetes.core.helm:
+    name: shopflow
+    chart_ref: "{{ project_root }}/infra/helm/shopflow"
+    release_namespace: "{{ app_namespace }}"
+    create_namespace: false          # créé par Terraform (avec les labels de sécurité)
+    kube_context: "kind-{{ cluster_name }}"
+    values_files:
+      - "{{ project_root }}/infra/helm/shopflow/{{ helm_values_file }}"
+    values:
+      api:
+        image: { tag: "{{ image_tag }}" }
+      web:
+        image: { tag: "{{ image_tag }}" }
+      secrets:
+        dbPassword: "{{ shopflow_db_password }}"
+        jwtSecret: "{{ shopflow_jwt_secret }}"
+        adminPassword: "{{ shopflow_admin_password }}"
+    atomic: true                     # rollback automatique si le déploiement échoue
+    wait: true
+    wait_timeout: 10m
+  no_log: true                       # n'affiche pas les secrets dans la console
+
+- name: Forcer le redémarrage (même tag "local" mais nouvelle image)
+  ansible.builtin.command:
+    cmd: "kubectl --context kind-{{ cluster_name }} -n {{ app_namespace }} rollout restart deployment/shopflow-api deployment/shopflow-web"
+  when: image_tag == 'local'
+  changed_when: true
+
+- name: Attendre la fin du déploiement
+  ansible.builtin.command:
+    cmd: "kubectl --context kind-{{ cluster_name }} -n {{ app_namespace }} rollout status deployment/{{ item }} --timeout=300s"
+  loop: [shopflow-api, shopflow-web]
+  changed_when: false
+
+- name: Test de fumée (smoke test) via l'Ingress
+  ansible.builtin.uri:
+    url: "http://localhost:8081/api/products?size=1"
+    status_code: 200
+  register: smoke
+  retries: 10
+  delay: 5
+  until: smoke.status == 200
+
+- name: Terminé
+  ansible.builtin.debug:
+    msg: "ShopFlow est disponible sur http://localhost:8081"

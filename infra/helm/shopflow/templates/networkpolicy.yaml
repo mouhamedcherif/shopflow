@@ -1,0 +1,19 @@
+# Seuls les pods de l'API peuvent se connecter à PostgreSQL (principe du moindre privilège).
+# Remarque : le CNI par défaut de kind (kindnet) applique les NetworkPolicies depuis kind v0.24.
+{{- if .Values.postgres.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-allow-api-only
+  labels: {{- include "shopflow.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "shopflow.selector" "postgres" | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "shopflow.selector" "shopflow-api" | nindent 14 }}
+      ports:
+        - port: 5432
+{{- end }}

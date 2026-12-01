@@ -1,0 +1,4 @@
+mat-toolbar { position: sticky; top: 0; z-index: 10; gap: 8px; }
+.brand { display: flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; font-weight: 600; }
+.spacer { flex: 1; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }

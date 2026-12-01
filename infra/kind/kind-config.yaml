@@ -1,0 +1,15 @@
+# Configuration d'un cluster kind (utilisée au chapitre 06, version "manuelle").
+# Au chapitre 07, Terraform crée exactement le même cluster de façon automatisée.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: shopflow
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"        # Traefik sera planifié sur ce nœud
+    extraPortMappings:
+      - containerPort: 30080       # NodePort de Traefik dans le cluster...
+        hostPort: 8081             # ...publié sur http://localhost:8081 de votre PC
+        protocol: TCP
+  - role: worker
+  - role: worker

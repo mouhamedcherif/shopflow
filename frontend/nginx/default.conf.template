@@ -1,0 +1,37 @@
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+
+    # Compression des réponses texte
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Fichiers avec hash dans le nom (main-ABC123.js) : cache 1 an
+    location ~* \.(?:js|css|woff2?|ico|png|svg)$ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # Appels API relayés vers le backend (reverse proxy)
+    location /api/ {
+        proxy_pass ${API_UPSTREAM};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Routing côté client (SPA) : toute URL inconnue renvoie index.html
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Sondes Kubernetes
+    location = /healthz {
+        access_log off;
+        return 200 "ok\n";
+    }
+}

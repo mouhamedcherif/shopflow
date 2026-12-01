@@ -1,0 +1,74 @@
+# Rôle "tools" : installe les outils CLI du projet sur une machine Ubuntu/Debian (ou WSL2).
+# Chaque tâche est IDEMPOTENTE : relancer le playbook ne refait rien si c'est déjà en place.
+
+- name: Installer les paquets système de base
+  ansible.builtin.apt:
+    name: [curl, unzip, git, make, openssl, ca-certificates]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Installer kubectl {{ kubectl_version }}
+  ansible.builtin.get_url:
+    url: "https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/{{ tool_arch }}/kubectl"
+    checksum: "sha256:https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/{{ tool_arch }}/kubectl.sha256"
+    dest: "{{ install_dir }}/kubectl"
+    mode: "0755"
+  become: true
+
+- name: Installer kind {{ kind_version }}
+  ansible.builtin.get_url:
+    url: "https://kind.sigs.k8s.io/dl/{{ kind_version }}/kind-linux-{{ tool_arch }}"
+    checksum: "sha256:https://kind.sigs.k8s.io/dl/{{ kind_version }}/kind-linux-{{ tool_arch }}.sha256sum"
+    dest: "{{ install_dir }}/kind"
+    mode: "0755"
+  become: true
+
+- name: Vérifier si helm est déjà installé dans la bonne version
+  ansible.builtin.command: helm version --short
+  register: helm_current
+  changed_when: false
+  failed_when: false
+
+- name: Installer helm {{ helm_version }}
+  when: helm_version not in (helm_current.stdout | default(''))
+  become: true
+  block:
+    - name: Télécharger l'archive helm
+      ansible.builtin.get_url:
+        url: "https://get.helm.sh/helm-{{ helm_version }}-linux-{{ tool_arch }}.tar.gz"
+        checksum: "sha256:https://get.helm.sh/helm-{{ helm_version }}-linux-{{ tool_arch }}.tar.gz.sha256sum"
+        dest: /tmp/helm.tar.gz
+        mode: "0644"
+    - name: Extraire le binaire helm
+      ansible.builtin.unarchive:
+        src: /tmp/helm.tar.gz
+        dest: "{{ install_dir }}"
+        remote_src: true
+        extra_opts: ["--strip-components=1", "linux-{{ tool_arch }}/helm"]
+
+- name: Vérifier si terraform est déjà installé dans la bonne version
+  ansible.builtin.command: terraform version
+  register: tf_current
+  changed_when: false
+  failed_when: false
+
+- name: Installer terraform {{ terraform_version }}
+  when: ("v" ~ terraform_version) not in (tf_current.stdout | default(''))
+  ansible.builtin.unarchive:
+    src: "https://releases.hashicorp.com/terraform/{{ terraform_version }}/terraform_{{ terraform_version }}_linux_{{ tool_arch }}.zip"
+    dest: "{{ install_dir }}"
+    remote_src: true
+    mode: "0755"
+  become: true
+
+- name: Vérifier que Docker répond (installé séparément, voir docs/01)
+  ansible.builtin.command: docker info --format '{{ "{{" }}.ServerVersion{{ "}}" }}'
+  register: docker_info
+  changed_when: false
+  failed_when: docker_info.rc != 0
+
+- name: Résumé
+  ansible.builtin.debug:
+    msg: "Docker {{ docker_info.stdout }} OK — kubectl, kind, helm, terraform installés dans {{ install_dir }}"

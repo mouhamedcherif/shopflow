@@ -1,0 +1,4 @@
+helm_values_file: values-local.yaml
+images:
+  - { name: shopflow-api, context: backend }
+  - { name: shopflow-web, context: frontend }

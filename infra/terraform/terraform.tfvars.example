@@ -1,0 +1,4 @@
+# Copiez en terraform.tfvars pour personnaliser (fichier non versionné)
+cluster_name = "shopflow"
+worker_count = 2
+http_port    = 8081

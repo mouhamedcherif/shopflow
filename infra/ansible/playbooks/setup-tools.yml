@@ -1,0 +1,7 @@
+# Installe kubectl, kind, helm et terraform sur votre machine.
+# Usage : ansible-playbook playbooks/setup-tools.yml --ask-become-pass
+- name: Préparer le poste de travail
+  hosts: workstation
+  gather_facts: true
+  roles:
+    - tools

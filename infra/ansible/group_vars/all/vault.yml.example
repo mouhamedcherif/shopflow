@@ -1,0 +1,8 @@
+# 1) Copier ce fichier :      cp vault.yml.example vault.yml
+# 2) Mettre de vraies valeurs
+# 3) Le chiffrer :           ansible-vault encrypt vault.yml
+# 4) L'utiliser :            ansible-playbook playbooks/deploy.yml --ask-vault-pass
+# (vault.yml est listé dans .gitignore : il ne quitte jamais votre machine)
+vault_db_password: "un-mot-de-passe-solide"
+vault_jwt_secret: "résultat de : openssl rand -base64 48"
+vault_admin_password: "UnAutreMotDePasse!"

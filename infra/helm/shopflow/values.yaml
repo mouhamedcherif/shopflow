@@ -1,0 +1,58 @@
+# Valeurs par défaut du chart. Surchargées par values-<env>.yaml ou --set.
+
+api:
+  image:
+    repository: shopflow-api
+    tag: local
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 768Mi }      # pas de limite CPU : évite le "throttling" de la JVM
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    cpuTarget: 70                   # % de la request CPU
+  adminEmail: admin@shopflow.local
+  jwtTtlMinutes: 60
+
+web:
+  image:
+    repository: shopflow-web
+    tag: local
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+postgres:
+  enabled: true                     # false si on utilise une base managée externe
+  image: postgres:16-alpine
+  storage: 2Gi
+  database: shopflow
+  user: shopflow
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  # URL utilisée si postgres.enabled=false
+  externalUrl: ""
+
+# Secrets : AUCUNE valeur par défaut. À fournir avec --set ou un fichier non versionné.
+secrets:
+  dbPassword: ""
+  jwtSecret: ""
+  adminPassword: ""
+
+# Secrets pour tirer les images d'un registry privé (ex. GHCR privé)
+imagePullSecrets: []
+#  - name: ghcr
+
+ingress:
+  enabled: true
+  className: traefik
+  host: ""                          # vide = toutes les adresses (localhost)
+
+podDisruptionBudget:
+  minAvailable: 1

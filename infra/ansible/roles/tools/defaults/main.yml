@@ -1,0 +1,10 @@
+# Versions des outils installés (les "épingler" garantit des installations reproductibles).
+kubectl_version: "v1.34.2"
+kind_version: "v0.30.0"
+helm_version: "v3.19.2"
+terraform_version: "1.14.0"
+install_dir: /usr/local/bin
+arch_map:
+  x86_64: amd64
+  aarch64: arm64
+tool_arch: "{{ arch_map[ansible_facts['architecture']] }}"
