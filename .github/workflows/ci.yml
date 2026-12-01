@@ -76,7 +76,7 @@ jobs:
           terraform fmt -check -recursive
           terraform init -backend=false
           terraform validate
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Helm lint
         run: |
           helm lint infra/helm/shopflow \
@@ -143,7 +143,7 @@ jobs:
       packages: read           # pour tirer les images (même si le package GHCR est privé)
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Créer un cluster kind éphémère
         uses: helm/kind-action@v1
         with:
