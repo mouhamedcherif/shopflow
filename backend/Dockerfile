@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # ===== Étape 1 : compiler avec le JDK complet + Maven =====
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:24-jdk AS build
 WORKDIR /app
 # 1) Dépendances d'abord (couche mise en cache tant que pom.xml ne change pas)
 COPY .mvn .mvn
@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
  && java -Djarmode=tools -jar target/*.jar extract --layers --launcher --destination extracted
 
 # ===== Étape 2 : image d'exécution minimale (JRE seul, pas de JDK ni Maven) =====
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 # Utilisateur non-root avec un UID NUMÉRIQUE fixe (exigé par runAsNonRoot dans Kubernetes)
 RUN addgroup -S -g 1001 app && adduser -S -u 1001 -G app app
 WORKDIR /app
