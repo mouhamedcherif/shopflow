@@ -39,12 +39,13 @@ resource "helm_release" "traefik" {
   name             = "traefik"
   repository       = "https://traefik.github.io/charts"
   chart            = "traefik"
+  version          = "43.0.0" # version figée : reproductible
   namespace        = "traefik"
   create_namespace = true
   wait             = true
 
   values = [yamlencode({
-    service = { type = "NodePort" }
+    service = { spec = { type = "NodePort" } } # chart >= 43 : type sous service.spec
     ports = {
       web       = { nodePort = 30080 }
       websecure = { expose = { default = false } }

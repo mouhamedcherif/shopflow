@@ -1,6 +1,8 @@
 # Valeurs Helm de Traefik pour kind (chapitre 06). Identiques à celles du main.tf Terraform.
+# Testées avec le chart traefik 43.0.0 (installer avec --version 43.0.0).
 service:
-  type: NodePort
+  spec:
+    type: NodePort   # chart >= 43 : le type se déclare sous service.spec
 ports:
   web:
     nodePort: 30080

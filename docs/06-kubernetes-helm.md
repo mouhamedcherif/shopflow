@@ -157,12 +157,13 @@ helm repo update
 Télécharge l'index à jour des charts disponibles.
 
 ```bash
-helm install traefik traefik/traefik --namespace traefik --create-namespace -f infra/kind/traefik-values.yaml --wait
+helm install traefik traefik/traefik --version 43.0.0 --namespace traefik --create-namespace -f infra/kind/traefik-values.yaml --wait
 ```
 | Élément | Signification |
 |---|---|
 | `install traefik` | Nom de la *release* (l'installation) |
 | `traefik/traefik` | Le chart : `dépôt/nom` |
+| `--version 43.0.0` | Version **figée** du chart : sans elle, une nouvelle version peut casser l'installation (le chart 43 a changé le format de `service`) |
 | `--namespace traefik --create-namespace` | Installé dans son propre namespace, créé si besoin |
 | `-f traefik-values.yaml` | Nos paramètres : Service `NodePort` 30080, placé sur le control-plane, classe d'Ingress par défaut |
 | `--wait` | Attend que les pods soient prêts |
