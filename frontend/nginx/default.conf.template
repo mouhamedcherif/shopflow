@@ -15,7 +15,9 @@ server {
     }
 
     # Appels API relayés vers le backend (reverse proxy)
-    location /api/ {
+    # "^~" : si ce préfixe correspond, Nginx ne teste pas les regex ci-dessus
+    # (sinon /api/xxx.png serait servi comme un fichier statique au lieu d'aller au backend)
+    location ^~ /api/ {
         proxy_pass ${API_UPSTREAM};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -32,6 +34,7 @@ server {
     # Sondes Kubernetes
     location = /healthz {
         access_log off;
+        default_type text/plain;
         return 200 "ok\n";
     }
 }

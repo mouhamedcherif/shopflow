@@ -7,11 +7,13 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.shopflow.catalog.CatalogDtos.CategoryRequest;
 import com.shopflow.catalog.CatalogDtos.CategoryResponse;
+import com.shopflow.catalog.CatalogDtos.ProductCountResponse;
 import com.shopflow.catalog.CatalogDtos.ProductRequest;
 import com.shopflow.catalog.CatalogDtos.ProductResponse;
 import com.shopflow.common.BusinessException;
@@ -50,6 +52,14 @@ public class CatalogService {
         return CategoryResponse.from(categories.save(new Category(req.name())));
     }
 
+    /** 404 si la catégorie n'existe pas : "0 produit" et "catégorie inconnue" sont deux réponses différentes. */
+    public ProductCountResponse countProducts(Long categoryId) {
+        if (!categories.existsById(categoryId)) {
+            throw new NotFoundException("Catégorie", categoryId);
+        }
+        return new ProductCountResponse(categoryId, products.countByCategoryId(categoryId));
+    }
+
     // ---------- Produits ----------
 
     public Page<ProductResponse> searchProducts(String q, Long categoryId, Pageable pageable) {
@@ -64,16 +74,37 @@ public class CatalogService {
 
     @Transactional
     public ProductResponse createProduct(ProductRequest req) {
+        String sku = Product.normalizeSku(req.sku());
+        if (products.existsBySku(sku)) {
+            throw new BusinessException("Le SKU est déjà utilisé : " + sku);
+        }
         Category category = findCategory(req.categoryId());
-        Product saved = products.save(new Product(req.name(), req.description(), req.price(), req.stock(), category));
+        Product saved = products.save(
+                new Product(req.name(), sku, req.description(), req.price(), req.stock(), category));
         return ProductResponse.from(saved);
     }
 
+    /**
+     * Verrouillage optimiste "long" : @Version ne protège que la durée d'UNE transaction. Ici,
+     * l'admin a lu le produit il y a peut-être plusieurs minutes ; entre-temps, des commandes ont
+     * pu décrémenter le stock. On compare donc la version qu'il avait SOUS LES YEUX à celle en base :
+     * si elles diffèrent, on refuse (409) au lieu d'écraser silencieusement les ventes.
+     */
     @Transactional
     public ProductResponse updateProduct(Long id, ProductRequest req) {
         Product product = products.findById(id).orElseThrow(() -> new NotFoundException("Produit", id));
-        product.update(req.name(), req.description(), req.price(), req.stock(), findCategory(req.categoryId()));
-        // Pas de save() : l'entité est "managée", Hibernate détecte le changement (dirty checking)
+        if (req.version() == null || req.version() != product.getVersion()) {
+            throw new ObjectOptimisticLockingFailureException(Product.class, id);
+        }
+        String sku = Product.normalizeSku(req.sku());
+        if (products.existsBySkuAndIdNot(sku, id)) {
+            throw new BusinessException("Le SKU est déjà utilisé : " + sku);
+        }
+        product.update(req.name(), sku, req.description(), req.price(), req.stock(), findCategory(req.categoryId()));
+        // Pas de save() : l'entité est "managée", Hibernate détecte le changement (dirty checking).
+        // flush() force l'UPDATE maintenant : sinon @Version n'est incrémentée qu'au commit, APRÈS
+        // la construction de la réponse, et le client recevrait l'ancienne version (409 au prochain essai).
+        products.flush();
         return ProductResponse.from(product);
     }
 

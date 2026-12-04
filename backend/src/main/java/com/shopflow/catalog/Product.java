@@ -28,6 +28,10 @@ public class Product {
     @Column(nullable = false)
     private String name;
 
+    /** Référence unique (migration V3). Toujours stockée en majuscules : "sf-1" et "SF-1" sont le même SKU. */
+    @Column(nullable = false, unique = true, length = 40)
+    private String sku;
+
     private String description;
 
     @Column(nullable = false)
@@ -50,12 +54,14 @@ public class Product {
 
     protected Product() {}
 
-    public Product(String name, String description, BigDecimal price, int stock, Category category) {
-        update(name, description, price, stock, category);
+    public Product(String name, String sku, String description, BigDecimal price, int stock, Category category) {
+        update(name, sku, description, price, stock, category);
     }
 
-    public final void update(String name, String description, BigDecimal price, int stock, Category category) {
+    public final void update(String name, String sku, String description, BigDecimal price, int stock,
+                             Category category) {
         this.name = name;
+        this.sku = normalizeSku(sku);
         this.description = description;
         this.price = price;
         this.stock = stock;
@@ -76,8 +82,13 @@ public class Product {
         stock += quantity;
     }
 
+    public static String normalizeSku(String sku) {
+        return sku == null ? null : sku.trim().toUpperCase();
+    }
+
     public Long getId() { return id; }
     public String getName() { return name; }
+    public String getSku() { return sku; }
     public String getDescription() { return description; }
     public BigDecimal getPrice() { return price; }
     public int getStock() { return stock; }

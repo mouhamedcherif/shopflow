@@ -1,6 +1,7 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { SILENT_ERRORS } from './auth.service';
 import { Category, Order, OrderStatus, Page, Product, ProductRequest } from './models';
 
 /** Toutes les URL sont relatives (/api/...) : le même build fonctionne partout. */
@@ -14,6 +15,11 @@ export class ApiService {
     if (q) params = params.set('q', q);
     if (categoryId) params = params.set('categoryId', categoryId);
     return this.http.get<Page<Product>>('/api/products', { params });
+  }
+
+  /** silent : les erreurs (ex. 404 produit supprimé) sont gérées par l'appelant, pas de snackbar. */
+  getProduct(id: number, silent = false): Observable<Product> {
+    return this.http.get<Product>(`/api/products/${id}`, { context: new HttpContext().set(SILENT_ERRORS, silent) });
   }
 
   categories(): Observable<Category[]> {

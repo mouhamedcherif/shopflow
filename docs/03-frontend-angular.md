@@ -132,9 +132,19 @@ login(email: string, password: string) {
 
 **Les intercepteurs** — [`core/interceptors.ts`](../frontend/src/app/core/interceptors.ts) :
 - `authInterceptor` ajoute `Authorization: Bearer <token>` à chaque appel `/api`.
-  Aucun service n'a besoin d'y penser.
-- `errorInterceptor` affiche le `detail` du ProblemDetail dans une *snackbar*, et déconnecte
-  l'utilisateur sur une erreur 401 (token expiré).
+  Aucun service n'a besoin d'y penser. **Sauf** sur login/register/refresh/logout : Spring Security
+  rejette un Bearer invalide même sur une route publique, donc un token expiré ferait échouer le refresh.
+- `refreshInterceptor` : sur un 401, échange le refresh token contre une nouvelle paire
+  (`POST /api/auth/refresh`) et **rejoue** la requête. L'utilisateur ne voit rien. Si plusieurs
+  requêtes échouent en même temps, elles partagent **un seul** appel de refresh (`shareReplay`) :
+  le serveur révoque la session si un refresh token est présenté deux fois.
+- `errorInterceptor` affiche le `detail` du ProblemDetail dans une *snackbar*. Si la réponse n'a
+  pas de corps (les 401/403 de Spring Security), il affiche un message selon le code HTTP. Sur un
+  401 définitif (refresh impossible), il déconnecte et renvoie vers `/login?returnUrl=<page>`.
+
+L'**ordre** est `[errorInterceptor, refreshInterceptor, authInterceptor]` : la requête rejouée
+repasse par `authInterceptor` (nouveau token), et `errorInterceptor` ne voit que les erreurs
+définitives. Les tests sont dans [`interceptors.spec.ts`](../frontend/src/app/core/interceptors.spec.ts).
 
 **Les guards** — [`core/guards.ts`](../frontend/src/app/core/guards.ts) : `authGuard` renvoie vers
 `/login?returnUrl=...` ; `adminGuard` bloque `/admin` aux non-admins.
@@ -159,10 +169,13 @@ private readonly query = toSignal(
     distinctUntilChanged(),     // ignore si le texte n'a pas changé
   ), { initialValue: '' });
 
-// 2. Tous les critères dans un signal calculé
+// 2. La page : modifiable, mais remise à 0 dès que le texte ou la catégorie change
+readonly page = linkedSignal({ source: () => [this.query(), this.categoryId()], computation: () => 0 });
+
+// 3. Tous les critères dans un signal calculé
 private readonly criteria = computed(() => ({ q: this.query(), cat: this.categoryId(), page: this.page() }));
 
-// 3. Signal → Observable → HTTP → Signal
+// 4. Signal → Observable → HTTP → Signal
 readonly result = toSignal(
   toObservable(this.criteria).pipe(
     switchMap(({ q, cat, page }) => this.api.searchProducts(q, cat, page)),
@@ -174,8 +187,18 @@ readonly result = toSignal(
 | `debounceTime(300)` | N'émet qu'après 300 ms de pause | Une requête HTTP par touche tapée |
 | `distinctUntilChanged()` | Ignore les valeurs identiques | Requêtes inutiles |
 | `switchMap` | **Annule** la requête précédente si une nouvelle arrive | Une vieille réponse lente pourrait écraser la plus récente |
-| `catchError` | Remplace une erreur par une page vide | Le flux mourrait à la première erreur |
+| `catchError` | Remplace une erreur par une page vide **et lève un drapeau `error()`** | Le flux mourrait à la première erreur ; sans le drapeau, l'écran dirait « aucun produit » alors que l'API est en panne |
 | `toSignal` / `toObservable` | Passerelles entre signals et RxJS | — |
+
+**`linkedSignal`** (Angular 19+) : un signal **modifiable** (`page.set(2)` au clic sur la
+pagination) mais **réinitialisé** quand sa source change. Remettre la page à 0 « à la main » à
+chaque frappe serait un piège : la page change tout de suite, le texte seulement 300 ms plus tard,
+d'où une requête inutile « page 0 + ancien texte ». Avec `linkedSignal`, les deux changent
+ensemble : une seule requête (vérifié par [`product-list.spec.ts`](../frontend/src/app/features/catalog/product-list.spec.ts)).
+
+**Les puces de catégorie** écoutent `(selectionChange)` et non `(click)` : au clavier
+(Espace/Entrée), Material sélectionne la puce **sans** émettre de `click`. Le filtre ne suivrait
+pas, et l'application serait inutilisable sans souris.
 
 **Le template** utilise le nouveau contrôle de flux :
 ```html
@@ -211,6 +234,20 @@ add(product: Product) {
 - `effect()` : réagit à chaque changement pour sauvegarder dans `localStorage`. Un `effect` sert
   aux effets de bord ; on ne l'utilise **pas** pour calculer un état (c'est le rôle de `computed`).
 
+- **Les règles vivent dans le store** (stock, 100 articles maximum par ligne comme le `@Max(100)`
+  de l'API) : un bouton désactivé dans un template n'est pas une garantie.
+- **Ne jamais faire confiance au `localStorage`** : il a pu être modifié à la main ou écrit par une
+  ancienne version. `load()` vérifie que c'est un tableau de lignes valides ; sinon, panier vide.
+  Sans cela, un `{}` ferait planter la barre de navigation à **chaque** chargement.
+- **Plusieurs onglets** : chacun a son propre signal. Le store écoute l'événement `storage` (émis
+  vers les *autres* onglets) pour ne pas écraser un ajout fait ailleurs.
+- **Le panier garde une copie des produits**, faite au moment de l'ajout, peut-être il y a des
+  jours. Or c'est le **serveur** qui fixe le prix facturé. À l'ouverture de la page Panier,
+  [`cart.ts`](../frontend/src/app/features/cart/cart.ts) relit chaque produit (`GET /api/products/{id}`)
+  et `CartStore.sync()` met à jour prix et stock, retire les produits supprimés, puis **explique**
+  chaque changement (« Le prix de … est passé de 349,00 € à 399,00 € »). La validation est
+  désactivée pendant cette vérification, et relancée après un refus du serveur (409/404).
+
 C'est un « mini NgRx » sans bibliothèque. Pour une très grosse application, on passerait à NgRx SignalStore.
 
 ---
@@ -220,18 +257,33 @@ C'est un « mini NgRx » sans bibliothèque. Pour une très grosse application, 
 [`features/admin/admin-products.ts`](../frontend/src/app/features/admin/admin-products.ts)
 
 ```typescript
-readonly form = inject(FormBuilder).group({
+readonly form = inject(FormBuilder).nonNullable.group({
   name: ['', [Validators.required, Validators.maxLength(120)]],
   price: [null as number | null, [Validators.required, Validators.min(0.01)]],
   categoryId: [null as number | null, Validators.required],
 });
 ```
 - Les formulaires réactifs sont **typés** : `form.getRawValue().price` est un `number | null`.
+  `nonNullable` : `reset()` revient aux valeurs initiales au lieu de `null`, donc `name` est
+  bien un `string`. On construit la requête champ par champ, **sans** `as ProductRequest` : un
+  `as` ferait taire le compilateur au lieu de vérifier.
 - Les validations front (UX immédiate) **doublent** celles du back (sécurité réelle).
+- Un signal `saving()` désactive « Enregistrer » pendant l'envoi (pas de double création).
+- La liste est **paginée** : l'API plafonne à 100 éléments, le 101ᵉ produit serait invisible sinon.
 - `mat-table`, `mat-select` et `mat-form-field` viennent d'Angular Material.
 
+> ⚠️ **La mise à jour perdue.** L'admin ouvre un produit (stock 29), un client en achète 3
+> (stock 26), l'admin change seulement le prix et enregistre : le formulaire renvoie stock = 29,
+> les 3 ventes sont effacées. `@Version` ne protège pas ici : il ne couvre que la durée d'**une**
+> transaction, pas les minutes passées sur un formulaire. D'où le **verrouillage optimiste long** :
+> `ProductResponse` expose `version`, le formulaire la renvoie, et `CatalogService.updateProduct`
+> répond **409** si elle a changé. Le front recharge alors les valeurs actuelles dans le formulaire.
+
 [`admin-orders.ts`](../frontend/src/app/features/admin/admin-orders.ts) ne propose que les
-transitions autorisées : c'est le miroir de `OrderStatus.allowedNext()` en Java.
+transitions autorisées : c'est le miroir de `OrderStatus.allowedNext()` en Java. L'annulation
+(définitive, elle remet le stock) passe par une boîte de confirmation
+([`shared/confirm-dialog.ts`](../frontend/src/app/shared/confirm-dialog.ts)), et la liste est
+rechargée même en cas d'échec : sinon le `mat-select` afficherait un statut que le serveur a refusé.
 
 ---
 
@@ -242,11 +294,18 @@ transitions autorisées : c'est le miroir de `OrderStatus.allowedNext()` en Java
 ```typescript
 { path: 'orders', canActivate: [authGuard],
   loadComponent: () => import('./features/orders/my-orders').then((m) => m.MyOrders) },
-{ path: 'admin', canActivate: [authGuard, adminGuard],
+{ path: 'admin', canMatch: [adminGuard],
   loadChildren: () => import('./features/admin/admin.routes') },
 ```
 `loadComponent` / `loadChildren` + `import()` dynamique = **lazy loading** : le code d'un écran
 n'est téléchargé que lorsqu'on y va. Un client ne télécharge jamais le code admin.
+
+**`canMatch` et non `canActivate`** pour la zone admin. Avec `canActivate`, Angular télécharge
+`loadChildren` **avant** d'exécuter le guard : un client qui tape `/admin` récupérait la table des
+routes admin (chunk `admin-routes`), puis se voyait refuser l'accès. Avec `canMatch`, la route ne
+« matche » pas et rien n'est téléchargé. Comme `canMatch` s'exécute avant tout `canActivate`,
+`adminGuard` gère aussi le visiteur non connecté (→ `/login?returnUrl=...`). Les cas sont testés
+dans [`app.routes.spec.ts`](../frontend/src/app/app.routes.spec.ts) avec la vraie table de routes.
 Résultat : environ 130 Ko transférés au premier chargement.
 
 ---
@@ -276,8 +335,15 @@ pour passer la commande à `PAID`.
 ```bash
 npx ng test --watch=false
 ```
-Lance les tests Vitest une fois (sans mode surveillance) : [`cart.store.spec.ts`](../frontend/src/app/core/cart.store.spec.ts)
-et [`app.spec.ts`](../frontend/src/app/app.spec.ts). Résultat attendu : `4 passed`.
+Lance les tests Vitest une fois (sans mode surveillance) :
+[`cart.store.spec.ts`](../frontend/src/app/core/cart.store.spec.ts),
+[`interceptors.spec.ts`](../frontend/src/app/core/interceptors.spec.ts),
+[`product-list.spec.ts`](../frontend/src/app/features/catalog/product-list.spec.ts),
+[`cart.spec.ts`](../frontend/src/app/features/cart/cart.spec.ts),
+[`admin-products.spec.ts`](../frontend/src/app/features/admin/admin-products.spec.ts),
+[`admin-orders.spec.ts`](../frontend/src/app/features/admin/admin-orders.spec.ts),
+[`app.routes.spec.ts`](../frontend/src/app/app.routes.spec.ts) et
+[`app.spec.ts`](../frontend/src/app/app.spec.ts). Résultat attendu : `40 passed`.
 
 ```bash
 npx ng build

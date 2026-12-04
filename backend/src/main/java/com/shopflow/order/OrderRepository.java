@@ -10,7 +10,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
 
-    @EntityGraph(attributePaths = {"lines", "lines.product"})
+    /** "user" inclus : OrderResponse lit getUser().getEmail(), sinon 1 requête de plus (exercice 4). */
+    @EntityGraph(attributePaths = {"user", "lines", "lines.product"})
     List<Order> findByUserIdOrderByCreatedAtDesc(Long userId);
 
     @EntityGraph(attributePaths = {"user"})

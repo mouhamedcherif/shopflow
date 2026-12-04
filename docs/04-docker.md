@@ -42,7 +42,7 @@ COPY mvnw pom.xml ./
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q dependency:go-offline
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
- && java -Djarmode=tools -jar target/shopflow-api-1.0.0.jar extract --layers --launcher --destination extracted
+ && java -Djarmode=tools -jar target/*.jar extract --layers --launcher --destination extracted
 
 # ===== Étape 2 : exécuter =====
 FROM eclipse-temurin:21-jre-alpine
@@ -66,7 +66,7 @@ ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "o
 | `COPY mvnw pom.xml ./` puis `dependency:go-offline` | **On copie d'abord le `pom.xml` seul** et on télécharge les dépendances. Cette couche reste en cache tant que le `pom.xml` ne change pas : modifier une ligne de Java ne re-télécharge pas Internet |
 | `--mount=type=cache,target=/root/.m2` | Cache BuildKit partagé entre builds pour le dépôt Maven |
 | `COPY src src` + `package -DskipTests` | Compile et produit le `.jar`. Les tests tournent dans la CI, pas dans le build d'image |
-| `-Djarmode=tools extract --layers` | Découpe le jar en 4 dossiers : dépendances (changent rarement) → code (change souvent) |
+| `-Djarmode=tools extract --layers` | Découpe le jar en 4 dossiers : dépendances (changent rarement) → code (change souvent). `target/*.jar` évite de coder la version en dur (le jar non exécutable s'appelle `*.jar.original` et n'est donc pas pris) |
 | `FROM eclipse-temurin:21-jre-alpine` | **2ᵉ étape** : on repart d'une image **JRE** légère (pas de compilateur, pas de Maven, pas de sources) |
 | `adduser -u 1001` + `USER 1001` | L'application ne tourne **pas en root**. UID **numérique** fixe, exigé par Kubernetes (`runAsNonRoot`) |
 | `COPY --from=build ...` | Récupère seulement le résultat de l'étape 1. Couches ordonnées : un changement de code ne repousse qu'une couche de quelques Ko |
@@ -90,7 +90,7 @@ qui est envoyé au démon Docker), ce qui rend les builds plus rapides.
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
 RUN npx ng build --configuration production
 
@@ -101,7 +101,9 @@ ENV API_UPSTREAM=http://backend:8080
 EXPOSE 8080
 ```
 - `npm ci` (et non `npm install`) : installe **exactement** les versions du `package-lock.json`.
-  C'est reproductible.
+  C'est reproductible. Le `--mount=type=cache,target=/root/.npm` garde les paquets téléchargés
+  d'un build à l'autre (comme `/root/.m2` pour Maven) : si le lock change, seuls les paquets
+  nouveaux sont retéléchargés.
 - L'image finale ne contient **pas Node.js** (ni les 300 Mo de `node_modules`), seulement Nginx et des
   fichiers statiques (environ 80 Mo sur disque).
 - `nginx-unprivileged` : Nginx tourne avec un utilisateur non-root, sur le port 8080.
@@ -114,9 +116,9 @@ EXPOSE 8080
 | Bloc | Rôle |
 |---|---|
 | `location ~* \.(js\|css...)$` + `expires 1y` | Les fichiers hachés ne changent jamais : cache navigateur d'un an |
-| `location /api/` + `proxy_pass` | **Reverse proxy** : relaie les appels API vers le backend |
+| `location ^~ /api/` + `proxy_pass` | **Reverse proxy** : relaie les appels API vers le backend. Le `^~` est important : Nginx teste les regex (`~*`) **avant** les préfixes simples, donc sans lui un `/api/.../image.png` serait servi comme un fichier statique (404) au lieu d'aller au backend |
 | `location /` + `try_files $uri $uri/ /index.html` | Toute URL inconnue (`/admin/orders`) renvoie `index.html`, car c'est Angular qui gère la route |
-| `location = /healthz` | Point de santé pour Docker/Kubernetes |
+| `location = /healthz` | Point de santé pour Docker/Kubernetes (`default_type text/plain` : sinon `return 200 "ok"` part en `application/octet-stream`) |
 | `gzip on` | Compression des réponses |
 
 ---
@@ -137,9 +139,10 @@ docker build -t shopflow-web:local ./frontend
 ```
 
 ```bash
-docker images | grep shopflow
+docker images "shopflow-*"
 ```
-Liste les images et leur taille.
+Liste les images et leur taille. Le filtre est fait par Docker lui-même : la commande marche
+aussi bien dans bash que dans PowerShell (où `grep` n'existe pas).
 
 ```bash
 docker history shopflow-api:local
@@ -194,6 +197,29 @@ sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48)|" .env
 ```
 - `openssl rand -base64 48` génère 48 octets aléatoires encodés en Base64 (un secret JWT solide).
 - `sed -i "s|^JWT_SECRET=.*|...|"` remplace la ligne `JWT_SECRET=...` du fichier.
+- Si vous oubliez cette étape, le backend refuse de démarrer avec le message
+  *« JWT_SECRET doit être une valeur Base64 »* : la valeur d'exemple contient des `_`, interdits en Base64.
+
+> **Sous Windows PowerShell**, `sed` et `openssl` n'existent pas. Équivalent :
+>
+> ```powershell
+> Copy-Item .env.example .env
+> $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+> (Get-Content .env) -replace '^JWT_SECRET=.*', "JWT_SECRET=$([Convert]::ToBase64String($b))" | Set-Content .env -Encoding ascii
+> ```
+>
+> - La 2ᵉ ligne tire 48 octets aléatoires avec le générateur cryptographique de .NET (comme `openssl rand`).
+> - La 3ᵉ les encode en Base64 et remplace la ligne `JWT_SECRET=` (comme `sed -i`).
+
+> **⚠️ Port 5432 déjà pris ?** Si la base du chapitre 02 tourne encore, le service `db` ne peut
+> pas publier le port 5432 et `docker compose up` échoue avec `port is already allocated`.
+> Arrêtez-la d'abord (elle n'est pas supprimée) :
+>
+> ```bash
+> docker stop shopflow-dev-db
+> ```
+>
+> Pour la retrouver plus tard : `docker compose down` puis `docker start shopflow-dev-db`.
 
 ```bash
 docker compose up -d --build
@@ -224,7 +250,20 @@ Ouvrez **http://localhost:4200** : l'application complète tourne, sans Java ni 
 | `docker compose down` | Arrête et supprime les conteneurs et le réseau (**les données du volume sont conservées**) |
 | `docker compose down -v` | Supprime **aussi** les volumes, donc la base repart de zéro |
 | `docker system df` | Espace disque utilisé par Docker |
-| `docker system prune` | Supprime conteneurs arrêtés, réseaux inutilisés et images orphelines |
+| `docker system prune` | Supprime conteneurs arrêtés, réseaux inutilisés, images orphelines **et le cache de build**. ⚠️ Voir l'avertissement ci-dessous |
+| `docker image prune` | Supprime seulement les images orphelines (`<none>`), sans risque |
+| `docker builder prune --filter until=168h` | Supprime seulement le cache de build de plus de 7 jours |
+
+> **⚠️ `docker system prune` supprime plus que prévu :**
+>
+> - **tous les conteneurs arrêtés**, y compris la base `shopflow-dev-db` du chapitre 02 si vous
+>   l'avez arrêtée pour lancer Compose. Ses données restent dans un volume anonyme (au nom
+>   illisible), mais le conteneur est perdu et il faut le recréer à la main en rattachant ce volume ;
+> - **le cache de build**, y compris les caches `/root/.m2` et `/root/.npm` des `--mount=type=cache` :
+>   le build suivant retélécharge toutes les dépendances Maven et npm (plusieurs minutes).
+>
+> Vérifiez d'abord avec `docker ps -a --filter status=exited` et `docker system df`, ou
+> préférez les deux commandes ciblées du tableau.
 
 ---
 

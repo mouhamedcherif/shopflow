@@ -1,0 +1,9 @@
+# Profil "dev" : valeurs de confort pour le poste du développeur et les tests.
+# Activé automatiquement par ./mvnw spring-boot:run (voir spring-boot-maven-plugin dans pom.xml)
+# et par les tests (@ActiveProfiles("dev")). JAMAIS actif dans Docker / Kubernetes.
+# Les variables d'environnement restent prioritaires si elles sont définies.
+app:
+  jwt:
+    secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1wbGVhc2UtMzItYnl0ZXMhIQ==}
+  admin:
+    password: ${ADMIN_PASSWORD:Admin123!}

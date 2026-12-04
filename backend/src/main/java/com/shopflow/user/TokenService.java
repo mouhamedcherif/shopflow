@@ -17,6 +17,9 @@ import com.shopflow.config.AppProperties;
 @Service
 public class TokenService {
 
+    /** Émetteur écrit dans le claim "iss" et exigé à la validation (SecurityConfig.jwtDecoder). */
+    public static final String ISSUER = "shopflow";
+
     private final JwtEncoder encoder;
     private final long ttlMinutes;
 
@@ -28,7 +31,7 @@ public class TokenService {
     public String createToken(AppUser user) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
-                .issuer("shopflow")
+                .issuer(ISSUER)
                 .issuedAt(now)
                 .expiresAt(now.plus(ttlMinutes, ChronoUnit.MINUTES))
                 .subject(user.getEmail())

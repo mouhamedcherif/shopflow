@@ -4,7 +4,8 @@ FROM node:22-alpine AS build
 WORKDIR /app
 # On copie d'abord les manifestes : la couche "npm ci" reste en cache tant qu'ils ne changent pas
 COPY package.json package-lock.json ./
-RUN npm ci
+# Cache BuildKit du dossier de téléchargement npm, partagé entre builds (comme ~/.m2 côté backend)
+RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
 RUN npx ng build --configuration production
 

@@ -1,0 +1,11 @@
+# Fins de ligne : le dépôt stocke tout en LF ; Git adapte la copie de travail.
+* text=auto
+
+# Scripts exécutés sous Linux (conteneurs Docker, runners CI) : TOUJOURS LF,
+# même sous Windows. Un mvnw en CRLF casse le build Docker ("/bin/sh^M: not found").
+mvnw  text eol=lf
+*.sh  text eol=lf
+
+# Scripts Windows : CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf

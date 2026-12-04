@@ -16,6 +16,7 @@ export const routes: Routes = [
     loadComponent: () => import('./features/orders/my-orders').then((m) => m.MyOrders),
     title: 'Mes commandes',
   },
-  { path: 'admin', canActivate: [authGuard, adminGuard], loadChildren: () => import('./features/admin/admin.routes') },
+  // canMatch : un non-admin ne télécharge rien du code admin (voir core/guards.ts)
+  { path: 'admin', canMatch: [adminGuard], loadChildren: () => import('./features/admin/admin.routes') },
   { path: '**', redirectTo: '' },
 ];

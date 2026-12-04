@@ -21,7 +21,7 @@ class OrderTest {
 
     @Test
     void adding_lines_decreases_stock_and_computes_total() {
-        Product p = new Product("Clavier", null, new BigDecimal("50.00"), 10, category);
+        Product p = new Product("Clavier", "T-1", null, new BigDecimal("50.00"), 10, category);
         Order order = new Order(user);
 
         order.addLine(p, 3);
@@ -32,7 +32,7 @@ class OrderTest {
 
     @Test
     void cannot_order_more_than_stock() {
-        Product p = new Product("Écran", null, new BigDecimal("100"), 1, category);
+        Product p = new Product("Écran", "T-2", null, new BigDecimal("100"), 1, category);
         assertThatThrownBy(() -> new Order(user).addLine(p, 2))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Stock insuffisant");
@@ -40,7 +40,7 @@ class OrderTest {
 
     @Test
     void cancelling_restores_stock() {
-        Product p = new Product("Souris", null, new BigDecimal("20"), 5, category);
+        Product p = new Product("Souris", "T-3", null, new BigDecimal("20"), 5, category);
         Order order = new Order(user);
         order.addLine(p, 2);
 

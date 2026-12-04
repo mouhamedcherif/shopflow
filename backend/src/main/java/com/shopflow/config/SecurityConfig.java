@@ -17,6 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -27,6 +28,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.shopflow.user.TokenService;
 
 /**
  * Sécurité "stateless" : aucune session serveur, chaque requête porte un JWT
@@ -44,6 +46,9 @@ public class SecurityConfig {
                 .cors(cors -> {})
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // Page d'erreur interne de Spring Boot (exceptions non gérées) : sinon un
+                        // appelant anonyme reçoit 401 au lieu de la vraie erreur (500...).
+                        .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
@@ -66,16 +71,29 @@ public class SecurityConfig {
 
     @Bean
     SecretKey jwtSecretKey(AppProperties props) {
-        byte[] bytes = Base64.getDecoder().decode(props.jwt().secret());
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(props.jwt().secret());
+        } catch (IllegalArgumentException e) {
+            // Sans ce message, l'erreur brute est "Illegal base64 character 5f", incompréhensible
+            throw new IllegalStateException(
+                    "JWT_SECRET doit être une valeur Base64 (générez-la avec : openssl rand -base64 48)", e);
+        }
         if (bytes.length < 32) {
             throw new IllegalStateException("app.jwt.secret doit faire au moins 32 octets (256 bits)");
         }
         return new SecretKeySpec(bytes, "HmacSHA256");
     }
 
+    /**
+     * Vérifie la signature (HS256 uniquement : "alg: none" est refusé), puis les claims :
+     * exp/nbf (validateurs par défaut) ET iss == "shopflow".
+     */
     @Bean
     JwtDecoder jwtDecoder(SecretKey key) {
-        return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(TokenService.ISSUER));
+        return decoder;
     }
 
     @Bean

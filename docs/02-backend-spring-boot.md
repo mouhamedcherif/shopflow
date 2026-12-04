@@ -117,7 +117,15 @@ Réglages importants :
 | `threads.virtual.enabled: true` | Java 21 : chaque requête HTTP tourne dans un *virtual thread* très léger |
 | `server.shutdown: graceful` | À l'arrêt, termine les requêtes en cours (indispensable pour les mises à jour Kubernetes sans coupure) |
 | `management.endpoint.health.probes.enabled` | Expose `/actuator/health/liveness` et `/readiness` pour Kubernetes |
-| `app.jwt.secret` | Clé de signature des tokens. La valeur par défaut est **pour le dev uniquement** |
+| `app.jwt.secret: ${JWT_SECRET}` | Clé de signature des tokens, **sans valeur par défaut** : si `JWT_SECRET` manque, l'application refuse de démarrer. Une clé par défaut écrite dans le dépôt permettrait à n'importe qui de forger un token admin. Idem pour `ADMIN_PASSWORD` |
+
+**Le profil `dev`.** Les valeurs de confort (secret JWT, mot de passe admin) sont dans
+[`application-dev.yml`](../backend/src/main/resources/application-dev.yml), chargé **en plus** de
+`application.yml` quand le profil `dev` est actif. `./mvnw spring-boot:run` l'active automatiquement
+(configuration du `spring-boot-maven-plugin` dans le `pom.xml`), ainsi que les tests
+(`@ActiveProfiles("dev")`). Le `.jar` lancé dans Docker ou Kubernetes n'active aucun profil : les
+secrets doivent y être fournis. Pour lancer depuis l'IDE, ajoutez la variable d'environnement
+`SPRING_PROFILES_ACTIVE=dev` à la configuration d'exécution.
 
 Les propriétés `app.*` sont chargées dans un `record` typé : [`config/AppProperties.java`](../backend/src/main/java/com/shopflow/config/AppProperties.java).
 
@@ -255,14 +263,19 @@ public class OrderService {
 |---|---|---|---|
 | POST | `/api/auth/register` | public | Créer un compte → token |
 | POST | `/api/auth/login` | public | Se connecter → token |
+| POST | `/api/auth/refresh` | public | Échanger un refresh token (usage unique) contre une nouvelle paire — exercice 5 |
+| POST | `/api/auth/logout` | public | Révoquer un refresh token — exercice 5 |
 | GET | `/api/auth/me` | connecté | Mon profil |
 | GET | `/api/products?q=&categoryId=&page=&size=&sort=` | public | Recherche paginée |
 | GET | `/api/products/{id}` | public | Détail d'un produit |
 | GET | `/api/categories` | public | Liste des catégories |
 | POST | `/api/orders` | connecté | Passer commande |
 | GET | `/api/orders` | connecté | Mes commandes |
+| GET | `/api/orders/{id}` | connecté | Une commande (la mienne, ou toutes pour un ADMIN ; sinon 404) |
 | POST | `/api/orders/{id}/cancel` | connecté | Annuler ma commande |
 | POST/PUT/DELETE | `/api/admin/products[/{id}]` | ADMIN | Gérer le catalogue |
+| POST | `/api/admin/categories` | ADMIN | Créer une catégorie |
+| GET | `/api/admin/categories/{id}/products/count` | ADMIN | Nombre de produits d'une catégorie — exercice 1 |
 | GET | `/api/admin/orders` | ADMIN | Toutes les commandes |
 | PATCH | `/api/admin/orders/{id}/status` | ADMIN | Changer le statut |
 
@@ -312,6 +325,8 @@ Fichier : [`config/SecurityConfig.java`](../backend/src/main/java/com/shopflow/c
 | `requestMatchers(...).permitAll()` | URL publiques (login, catalogue en lecture, santé, Swagger) |
 | `requestMatchers("/api/admin/**").hasRole("ADMIN")` | Tout `/api/admin` exige le rôle ADMIN |
 | `oauth2ResourceServer(jwt...)` | Active la validation des JWT avec le `JwtDecoder` |
+| `macAlgorithm(HS256)` | Seul HS256 est accepté : un token `"alg": "none"` (sans signature) est refusé |
+| `JwtValidators.createDefaultWithIssuer("shopflow")` | Vérifie l'expiration **et** l'émetteur (`iss`) : un token signé par un autre système est refusé |
 | `JwtGrantedAuthoritiesConverter` | Transforme le claim `roles: ["ADMIN"]` en autorité `ROLE_ADMIN` |
 | `PasswordEncoderFactories...` | BCrypt avec préfixe `{bcrypt}` : on pourra changer d'algorithme sans casser les anciens mots de passe |
 
@@ -320,7 +335,9 @@ Fichier : [`config/SecurityConfig.java`](../backend/src/main/java/com/shopflow/c
 compte admin au démarrage à partir de variables d'environnement. Il n'y a **pas de mot de passe dans le code SQL**.
 
 > **Sécurité : à retenir pour l'entretien.** Le message d'erreur de login est identique, que
-> l'email ou le mot de passe soit faux (pour ne pas révéler quels comptes existent). Une commande
+> l'email ou le mot de passe soit faux (pour ne pas révéler quels comptes existent). Le **temps de
+> réponse** aussi : BCrypt est toujours exécuté, contre un hash factice si l'email est inconnu
+> (sinon ~15 ms au lieu de ~130 ms trahiraient les comptes inexistants). Une commande
 > d'un autre client renvoie 404 et non 403 (pour ne pas révéler qu'elle existe).
 
 ---
@@ -334,9 +351,10 @@ cd backend
 ./mvnw spring-boot:run
 ```
 - `./mvnw` : le Maven Wrapper (télécharge Maven la 1ʳᵉ fois).
-- `spring-boot:run` : compile et lance l'application.
-- Dans les logs, vous verrez Flyway appliquer `V1` et `V2`, puis `Compte administrateur créé`
-  et `Tomcat started on port 8080`.
+- `spring-boot:run` : compile et lance l'application, avec le profil `dev` (voir l'étape 3).
+- Dans les logs, vous verrez `The following 1 profile is active: "dev"`, Flyway appliquer `V1` et
+  `V2`, puis `Compte administrateur créé` et `Tomcat started on port 8080`. Au lancement suivant,
+  Flyway indique `Schema "public" is up to date` et l'admin n'est pas recréé : c'est normal.
 
 Dans un **second terminal**, testez avec `curl` :
 
@@ -367,6 +385,36 @@ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/api/admin/orders 
 ```
 Affiche seulement le code HTTP : **403**, car Alice n'est pas admin. `-o /dev/null` jette le
 corps, `-w` affiche le code.
+
+> **Sous Windows PowerShell 5.1**, les commandes ci-dessus ne fonctionnent pas telles quelles :
+>
+> - `curl` y est un **alias** d'`Invoke-WebRequest`. Tapez `curl.exe` pour le vrai curl.
+> - PowerShell 5.1 **supprime les `"`** du JSON passé à un `.exe` : l'API reçoit
+>   `{email:alice@test.com,...}` et répond 400. Il faut écrire `\"`.
+> - `TOKEN=$(... | sed ...)`, `/dev/null` et `\n` n'existent pas.
+>
+> Équivalents :
+>
+> ```powershell
+> Invoke-RestMethod "http://localhost:8080/api/products?size=2"
+>
+> $body = @{ email='alice@test.com'; password='Password123'; fullName='Alice' } | ConvertTo-Json
+> Invoke-RestMethod -Method Post http://localhost:8080/api/auth/register -ContentType 'application/json' -Body $body
+>
+> # ou avec curl.exe, guillemets échappés
+> curl.exe -s -X POST http://localhost:8080/api/auth/register -H "Content-Type: application/json" -d '{\"email\":\"alice@test.com\",\"password\":\"Password123\",\"fullName\":\"Alice\"}'
+>
+> $TOKEN = (Invoke-RestMethod -Method Post http://localhost:8080/api/auth/login -ContentType 'application/json' -Body (@{ email='alice@test.com'; password='Password123' } | ConvertTo-Json)).accessToken
+>
+> Invoke-RestMethod -Method Post http://localhost:8080/api/orders -Headers @{ Authorization = "Bearer $TOKEN" } -ContentType 'application/json' -Body (@{ items = @(@{ productId=3; quantity=2 }) } | ConvertTo-Json -Depth 3)
+>
+> curl.exe -s -o NUL -w "%{http_code}`n" http://localhost:8080/api/admin/orders -H "Authorization: Bearer $TOKEN"
+> ```
+>
+> - `ConvertTo-Json` s'arrête à une profondeur de 2 par défaut : sans `-Depth 3`, le tableau
+>   `items` est envoyé sous forme de texte (`"System.Collections.Hashtable"`) et l'API répond 400.
+> - `Invoke-RestMethod` 5.1 affiche mal les accents (`Clavier mÃ©canique`) : les données sont
+>   correctes, c'est l'affichage. PowerShell 7 (`pwsh`) ou `curl.exe` n'ont pas ce défaut.
 
 **Swagger UI :** ouvrez http://localhost:8080/swagger-ui.html. Cliquez sur **Authorize**, collez
 un token, et testez chaque endpoint depuis le navigateur.
@@ -406,7 +454,8 @@ Lance les tests (Docker doit tourner).
 ```
 Lance les tests puis produit le `.jar` dans `target/`. C'est la commande utilisée par la CI.
 
-Résultat attendu : `Tests run: 10, Failures: 0, Errors: 0`.
+Résultat attendu : `Tests run: 16, Failures: 0, Errors: 0` (4 tests unitaires + 12 tests
+d'intégration, dont 5 qui couvrent les exercices 1, 2, 3 et 5, et 1 la mise à jour perdue côté admin).
 
 ---
 
@@ -418,7 +467,8 @@ Résultat attendu : `Tests run: 10, Failures: 0, Errors: 0`.
 - `@ManyToOne(fetch = LAZY)` + `@EntityGraph` contre le N+1. Pagination limitée à 100 éléments
   et tri sur liste blanche.
 - Verrouillage optimiste (`@Version`) sur les données disputées (stock).
-- Configuration par variables d'environnement, **aucun secret dans le code**.
+- Configuration par variables d'environnement, **aucun secret dans le code** : pas de valeur par
+  défaut pour les secrets, valeurs de confort limitées au profil `dev`.
 - Erreurs standardisées (ProblemDetail), codes HTTP précis.
 - API stateless (JWT), mots de passe hachés BCrypt, principe du moindre privilège.
 
@@ -434,7 +484,7 @@ Résultat attendu : `Tests run: 10, Failures: 0, Errors: 0`.
 
 ## ✅ Checklist
 
-- [ ] `./mvnw verify` est vert (10 tests)
+- [ ] `./mvnw verify` est vert (16 tests)
 - [ ] Je sais lancer l'API et la tester avec `curl` et Swagger
 - [ ] Je sais expliquer : `@Transactional`, N+1, `@Version`, Flyway, le flux JWT, pourquoi des DTO
 

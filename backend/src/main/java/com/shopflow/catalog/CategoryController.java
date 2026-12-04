@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.shopflow.catalog.CatalogDtos.CategoryRequest;
 import com.shopflow.catalog.CatalogDtos.CategoryResponse;
+import com.shopflow.catalog.CatalogDtos.ProductCountResponse;
 
 import jakarta.validation.Valid;
 
@@ -32,5 +34,11 @@ public class CategoryController {
     @ResponseStatus(HttpStatus.CREATED)
     public CategoryResponse create(@Valid @RequestBody CategoryRequest request) {
         return catalog.createCategory(request);
+    }
+
+    /** Exercice 1 : nombre de produits d'une catégorie (ADMIN, via la règle /api/admin/**). */
+    @GetMapping("/api/admin/categories/{id}/products/count")
+    public ProductCountResponse countProducts(@PathVariable Long id) {
+        return catalog.countProducts(id);
     }
 }

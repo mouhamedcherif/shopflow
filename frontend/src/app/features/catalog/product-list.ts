@@ -1,10 +1,10 @@
 import { CurrencyPipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
-import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { Component, computed, inject, linkedSignal, signal } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
-import { MatChipsModule } from '@angular/material/chips';
+import { MatChipSelectionChange, MatChipsModule } from '@angular/material/chips';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -31,10 +31,11 @@ import { Page, Product } from '../../core/models';
       <mat-icon matSuffix>search</mat-icon>
     </mat-form-field>
 
+    <!-- (selectionChange) et non (click) : au clavier (Espace/Entrée), Material sélectionne SANS émettre de click -->
     <mat-chip-listbox aria-label="Catégories">
-      <mat-chip-option [selected]="categoryId() === null" (click)="selectCategory(null)">Toutes</mat-chip-option>
+      <mat-chip-option [selected]="categoryId() === null" (selectionChange)="onChip($event, null)">Toutes</mat-chip-option>
       @for (c of categories(); track c.id) {
-        <mat-chip-option [selected]="categoryId() === c.id" (click)="selectCategory(c.id)">{{ c.name }}</mat-chip-option>
+        <mat-chip-option [selected]="categoryId() === c.id" (selectionChange)="onChip($event, c.id)">{{ c.name }}</mat-chip-option>
       }
     </mat-chip-listbox>
 
@@ -59,7 +60,12 @@ import { Page, Product } from '../../core/models';
           </mat-card-actions>
         </mat-card>
       } @empty {
-        @if (!loading()) { <p>Aucun produit ne correspond à votre recherche.</p> }
+        @if (error()) {
+          <p class="error">Le catalogue est momentanément indisponible.</p>
+          <button mat-stroked-button (click)="retry()"><mat-icon>refresh</mat-icon> Réessayer</button>
+        } @else if (!loading()) {
+          <p>Aucun produit ne correspond à votre recherche.</p>
+        }
       }
     </div>
 
@@ -70,7 +76,7 @@ import { Page, Product } from '../../core/models';
     .search { width: 100%; max-width: 480px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin: 16px 0; }
     .price { font-size: 1.3rem; font-weight: 600; }
-    .low { color: var(--mat-sys-error); }
+    .low, .error { color: var(--mat-sys-error); }
   `,
 })
 export class ProductList {
@@ -81,8 +87,11 @@ export class ProductList {
   readonly pageSize = 12;
   readonly search = new FormControl('', { nonNullable: true });
   readonly categoryId = signal<number | null>(null);
-  readonly page = signal(0);
   readonly loading = signal(false);
+  /** true si la dernière requête a échoué : on ne doit pas afficher "aucun produit" dans ce cas. */
+  readonly error = signal(false);
+  /** Incrémenté par "Réessayer" : change les critères, donc relance la requête. */
+  private readonly attempt = signal(0);
 
   readonly categories = toSignal(this.api.categories(), { initialValue: [] });
 
@@ -92,8 +101,17 @@ export class ProductList {
     { initialValue: '' },
   );
 
+  /**
+   * linkedSignal : modifiable (onPage) MAIS remis à 0 automatiquement dès que le texte (déjà
+   * stabilisé) ou la catégorie change. Le retour en page 0 arrive donc EN MÊME TEMPS que le
+   * nouveau texte : une seule requête, jamais "page 0 + ancien texte".
+   */
+  readonly page = linkedSignal({ source: () => [this.query(), this.categoryId()], computation: () => 0 });
+
   /** Tous les critères réunis dans un seul signal calculé. */
-  private readonly criteria = computed(() => ({ q: this.query(), cat: this.categoryId(), page: this.page() }));
+  private readonly criteria = computed(() => ({
+    q: this.query(), cat: this.categoryId(), page: this.page(), attempt: this.attempt(),
+  }));
 
   private readonly empty: Page<Product> = { content: [], page: { size: 0, number: 0, totalElements: 0, totalPages: 0 } };
 
@@ -103,23 +121,44 @@ export class ProductList {
    */
   readonly result = toSignal(
     toObservable(this.criteria).pipe(
-      tap(() => this.loading.set(true)),
+      tap(() => {
+        this.loading.set(true);
+        this.error.set(false);
+      }),
       switchMap(({ q, cat, page }) =>
-        this.api.searchProducts(q, cat, page, this.pageSize).pipe(catchError(() => of(this.empty))),
+        this.api.searchProducts(q, cat, page, this.pageSize).pipe(
+          // Le flux principal ne doit jamais mourir : l'erreur devient une page vide + un drapeau
+          catchError(() => {
+            this.error.set(true);
+            return of(this.empty);
+          }),
+        ),
       ),
       tap(() => this.loading.set(false)),
     ),
     { initialValue: this.empty },
   );
 
-  constructor() {
-    // Une nouvelle recherche revient toujours à la première page
-    this.search.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.page.set(0));
+  /**
+   * Action de l'utilisateur sur une puce (souris OU clavier).
+   * Recliquer la puce active la désélectionnerait visuellement sans changer le filtre :
+   * on la resélectionne aussitôt, l'écran reste fidèle au filtre réellement appliqué.
+   */
+  onChip(e: MatChipSelectionChange, id: number | null): void {
+    if (!e.isUserInput) return; // changements programmatiques (binding [selected]) : ignorés
+    if (e.selected) {
+      this.selectCategory(id);
+    } else {
+      e.source.select();
+    }
+  }
+
+  retry(): void {
+    this.attempt.update((n) => n + 1);
   }
 
   selectCategory(id: number | null): void {
-    this.categoryId.set(id);
-    this.page.set(0);
+    this.categoryId.set(id); // page revient à 0 tout seul (linkedSignal)
   }
 
   onPage(e: PageEvent): void {

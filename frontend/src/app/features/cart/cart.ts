@@ -1,19 +1,48 @@
 import { CurrencyPipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatTableModule } from '@angular/material/table';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatTableModule } from '@angular/material/table';
 import { Router, RouterLink } from '@angular/router';
+import { catchError, forkJoin, map, of } from 'rxjs';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
-import { CartStore } from '../../core/cart.store';
+import { CartChange, CartStore, MAX_QUANTITY_PER_LINE } from '../../core/cart.store';
+import { Product } from '../../core/models';
 
 @Component({
   selector: 'app-cart',
-  imports: [CurrencyPipe, RouterLink, MatTableModule, MatButtonModule, MatIconModule],
+  imports: [CurrencyPipe, RouterLink, MatTableModule, MatButtonModule, MatIconModule, MatProgressBarModule],
   template: `
     <h1>Mon panier</h1>
+
+    @if (changes().length) {
+      <div class="notice" role="status">
+        <strong>Votre panier a été mis à jour :</strong>
+        <ul>
+          @for (c of changes(); track $index) {
+            <li>
+              @switch (c.kind) {
+                @case ('removed') { « {{ c.name }} » n'est plus disponible et a été retiré. }
+                @case ('price') {
+                  Le prix de « {{ c.name }} » est passé de {{ c.oldPrice | currency: 'EUR' }} à {{ c.newPrice | currency: 'EUR' }}.
+                }
+                @case ('quantity') {
+                  Il ne reste que {{ c.newQuantity }} « {{ c.name }} » disponible(s) : quantité ajustée.
+                }
+              }
+            </li>
+          }
+        </ul>
+      </div>
+    }
+
+    @if (syncing()) { <mat-progress-bar mode="indeterminate" /> }
+
     @if (cart.items().length === 0) {
       <p>Votre panier est vide. <a routerLink="/">Voir le catalogue</a></p>
     } @else {
@@ -31,7 +60,7 @@ import { CartStore } from '../../core/cart.store';
           <td mat-cell *matCellDef="let i">
             <button mat-icon-button (click)="cart.setQuantity(i.product.id, i.quantity - 1)" aria-label="Moins"><mat-icon>remove</mat-icon></button>
             {{ i.quantity }}
-            <button mat-icon-button [disabled]="i.quantity >= i.product.stock"
+            <button mat-icon-button [disabled]="i.quantity >= i.product.stock || i.quantity >= maxPerLine"
                     (click)="cart.setQuantity(i.product.id, i.quantity + 1)" aria-label="Plus"><mat-icon>add</mat-icon></button>
           </td>
         </ng-container>
@@ -44,11 +73,19 @@ import { CartStore } from '../../core/cart.store';
       </table>
 
       <h2>Total : {{ cart.total() | currency: 'EUR' }}</h2>
-      <button mat-flat-button (click)="checkout()" [disabled]="pending()">
+      <!-- Désactivé pendant la vérification : on ne valide jamais un panier aux prix non vérifiés -->
+      <button mat-flat-button (click)="checkout()" [disabled]="pending() || syncing()">
         {{ auth.isLoggedIn() ? 'Valider la commande' : 'Se connecter pour commander' }}
       </button>
       <button mat-button (click)="cart.clear()">Vider le panier</button>
     }
+  `,
+  styles: `
+    .notice {
+      padding: 12px 16px; margin-bottom: 16px; border-radius: 8px;
+      background: var(--mat-sys-tertiary-container); color: var(--mat-sys-on-tertiary-container);
+    }
+    .notice ul { margin: 8px 0 0; }
   `,
 })
 export class Cart {
@@ -57,9 +94,19 @@ export class Cart {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly columns = ['name', 'price', 'qty', 'subtotal'];
+  readonly maxPerLine = MAX_QUANTITY_PER_LINE;
   readonly pending = signal(false);
+  readonly syncing = signal(false);
+  readonly changes = signal<CartChange[]>([]);
+
+  constructor() {
+    // Le panier garde une COPIE des produits (prix, stock) faite au moment de l'ajout, parfois
+    // il y a des jours. On la compare au serveur à chaque ouverture de la page.
+    this.refresh();
+  }
 
   checkout(): void {
     if (!this.auth.isLoggedIn()) {
@@ -74,7 +121,38 @@ export class Cart {
         this.snackBar.open(`Commande n°${order.id} enregistrée !`, 'OK', { duration: 4000 });
         this.router.navigate(['/orders']);
       },
-      error: () => this.pending.set(false),
+      error: (err: HttpErrorResponse) => {
+        this.pending.set(false);
+        // 409 (stock insuffisant) ou 404 (produit supprimé) : le panier n'est plus à jour
+        if (err.status === 409 || err.status === 404) this.refresh();
+      },
     });
+  }
+
+  /** Relit chaque produit du panier auprès de l'API, puis met le panier à jour (CartStore.sync). */
+  private refresh(): void {
+    const ids = this.cart.items().map((i) => i.product.id);
+    if (ids.length === 0) return;
+    this.syncing.set(true);
+    forkJoin(
+      ids.map((id) =>
+        this.api.getProduct(id, true).pipe(
+          map((p): [number, Product | null | undefined] => [id, p]),
+          // 404 = produit supprimé (null) ; autre erreur = impossible de vérifier (undefined : ligne gardée)
+          catchError((err: HttpErrorResponse) =>
+            of<[number, Product | null | undefined]>([id, err.status === 404 ? null : undefined]),
+          ),
+        ),
+      ),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((results) => {
+        const fresh = new Map<number, Product | null>();
+        for (const [id, product] of results) {
+          if (product !== undefined) fresh.set(id, product);
+        }
+        this.changes.set(this.cart.sync(fresh));
+        this.syncing.set(false);
+      });
   }
 }

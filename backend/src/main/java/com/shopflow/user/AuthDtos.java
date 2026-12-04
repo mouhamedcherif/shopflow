@@ -15,7 +15,11 @@ public final class AuthDtos {
 
     public record LoginRequest(@NotBlank @Email String email, @NotBlank String password) {}
 
-    public record TokenResponse(String accessToken, String tokenType, long expiresIn, UserResponse user) {}
+    /** refreshToken : à présenter à POST /api/auth/refresh pour obtenir une nouvelle paire (usage unique). */
+    public record TokenResponse(String accessToken, String tokenType, long expiresIn, String refreshToken,
+                                UserResponse user) {}
+
+    public record RefreshRequest(@NotBlank String refreshToken) {}
 
     public record UserResponse(Long id, String email, String fullName, Role role) {
         static UserResponse from(AppUser u) {

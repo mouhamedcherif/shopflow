@@ -25,4 +25,12 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 
     @EntityGraph(attributePaths = "category")
     Optional<Product> findWithCategoryById(Long id);
+
+    /** Requête dérivée : "count" + "ByCategoryId" → select count(*) ... where category_id = ? */
+    long countByCategoryId(Long categoryId);
+
+    boolean existsBySku(String sku);
+
+    /** Pour une modification : le SKU est-il déjà pris par un AUTRE produit ? */
+    boolean existsBySkuAndIdNot(String sku, Long id);
 }

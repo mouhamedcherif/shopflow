@@ -9,7 +9,7 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q dependency:go-offline
 # 2) Code source, puis packaging (les tests tournent dans la CI, pas ici)
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
- && java -Djarmode=tools -jar target/shopflow-api-1.0.0.jar extract --layers --launcher --destination extracted
+ && java -Djarmode=tools -jar target/*.jar extract --layers --launcher --destination extracted
 
 # ===== Étape 2 : image d'exécution minimale (JRE seul, pas de JDK ni Maven) =====
 FROM eclipse-temurin:21-jre-alpine

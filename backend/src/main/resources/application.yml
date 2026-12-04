@@ -25,12 +25,18 @@ server:
 
 app:
   jwt:
-    # Secret HMAC encodé en Base64 (>= 32 octets). À SURCHARGER en dehors du dev !
-    secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1wbGVhc2UtMzItYnl0ZXMhIQ==}
-    ttl-minutes: ${JWT_TTL_MINUTES:60}
+    # Secret HMAC encodé en Base64 (>= 32 octets). PAS de vraie valeur par défaut : si la variable
+    # manque, la valeur est vide et @NotBlank (AppProperties) bloque le démarrage avec un message
+    # clair. Une clé connue permettrait de forger des tokens admin.
+    # Les valeurs de développement sont dans application-dev.yml (profil "dev").
+    secret: ${JWT_SECRET:}
+    # Access token : non révocable, donc court. Le front le renouvelle tout seul via
+    # /api/auth/refresh (refreshInterceptor) : l'utilisateur ne voit rien.
+    ttl-minutes: ${JWT_TTL_MINUTES:15}
+    refresh-ttl-days: ${JWT_REFRESH_TTL_DAYS:7}     # refresh token : long, mais révocable en base
   admin:
     email: ${ADMIN_EMAIL:admin@shopflow.local}
-    password: ${ADMIN_PASSWORD:Admin123!}
+    password: ${ADMIN_PASSWORD:}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
 
