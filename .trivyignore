@@ -1,0 +1,9 @@
+# Vulnérabilités volontairement ignorées par le scan Trivy de la CI.
+# Chaque entrée DOIT être justifiée et réexaminée régulièrement.
+
+# spring-webmvc 6.2.19 — corrigées uniquement dans Spring Framework 7.0.9 (Spring Boot 4).
+# Spring 6.2.19 est la dernière version open source de la branche 6.2 : aucun correctif disponible.
+# Non exploitables ici : l'API n'utilise ni XsltView ni SSE (SseEmitter) avec des vues.
+# À retirer lors de la migration vers Spring Boot 4.
+CVE-2026-47884
+CVE-2026-47890

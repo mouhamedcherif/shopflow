@@ -21,6 +21,9 @@
     <properties>
         <java.version>21</java.version>
         <springdoc.version>2.8.17</springdoc.version>
+        <!-- Surcharge la version de Tomcat gérée par Spring Boot : corrige des CVE CRITICAL
+             (CVE-2026-55276, -65182, -65637, -65905, -68525) signalées par Trivy -->
+        <tomcat.version>10.1.62</tomcat.version>
     </properties>
 
     <dependencies>
