@@ -121,7 +121,7 @@ dynamic "node" {
 ```
 ```hcl
 values = [yamlencode({                 # écrit les values Helm en HCL, convertis en YAML
-  service = { type = "NodePort" }
+  service = { spec = { type = "NodePort" } }   # chart traefik >= 43
   ...
 })]
 ```
