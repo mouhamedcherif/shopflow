@@ -1,15 +1,36 @@
 # Dependabot ouvre chaque semaine des Pull Requests de mise à jour des dépendances.
+# Les mises à jour mineures/correctives sont regroupées : une seule PR par écosystème.
 version: 2
 updates:
   - package-ecosystem: maven
     directory: /backend
     schedule: { interval: weekly }
+    groups:
+      maven-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Spring Boot 4 = migration majeure (Spring 7, Jackson 3...) : à faire à la main.
+      # À retirer lors de la migration (et retirer aussi les CVE Spring de .trivyignore).
+      - dependency-name: org.springframework.boot:spring-boot-starter-parent
+        update-types: [version-update:semver-major]
+      # tomcat.version est surchargée dans le pom.xml : Tomcat 11 est incompatible avec Boot 3.5
+      - dependency-name: org.apache.tomcat.embed:*
+        update-types: [version-update:semver-major]
+
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: docker
     directories: [/backend, /frontend]
     schedule: { interval: weekly }
+
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
